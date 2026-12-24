@@ -1,0 +1,38 @@
+name: Build APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      V: 4.4.1
+      GODOT_ANDROID_KEYSTORE_DEBUG_PATH: /tmp/debug.keystore
+      GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+      GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - name: Unpack and set up
+        run: |
+          unzip -o skybound.zip -d game
+          U=https://github.com/godotengine/godot/releases/download/$V-stable
+          wget -q $U/Godot_v$V-stable_linux.x86_64.zip $U/Godot_v$V-stable_export_templates.tpz
+          unzip -q Godot_v$V-stable_linux.x86_64.zip && sudo mv Godot_v$V-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot
+          unzip -q Godot_v$V-stable_export_templates.tpz && mv templates ~/.local/share/godot/export_templates/$V.stable
+          keytool -genkeypair -keystore /tmp/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 9999 -dname CN=Debug
+          printf '[gd_resource type="EditorSettings" format=3]\n[resource]\nexport/android/android_sdk_path="%s"\nexport/android/java_sdk_path="%s"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.4.tres
+      - name: Test and export
+        run: |
+          cd game
+          godot --headless --import
+          timeout 120 godot --headless --fixed-fps 60 -- --autotest | tee test.log
+          grep -q PASS test.log
+          godot --headless --export-debug Android ../skybound.apk
+          test -s ../skybound.apk
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create build-${{ github.run_number }} skybound.apk --title "Build ${{ github.run_number }}" --notes "Test build"
